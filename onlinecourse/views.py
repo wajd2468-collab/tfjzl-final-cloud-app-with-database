@@ -134,3 +134,47 @@ def extract_answers(request):
 
 
 
+
+from .models import Course, Enrollment, Question, Choice, Submission
+from django.shortcuts import get_object_or_404, redirect, render
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
+
+@login_required
+@require_POST
+def submit(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    enrollment = get_object_or_404(Enrollment, user=request.user, course=course)
+    submission = Submission.objects.create(enrollment=enrollment)
+    for key in request.POST:
+        if key.startswith('choice_'):
+            choices = Choice.objects.filter(
+                pk__in=request.POST.getlist(key),
+                question__lesson__course=course
+            )
+            submission.choices.add(*choices)
+    return redirect('onlinecourse:show_exam_result', course_id=course.id, submission_id=submission.id)
+
+@login_required
+def show_exam_result(request, course_id, submission_id):
+    course = get_object_or_404(Course, pk=course_id)
+    submission = get_object_or_404(
+        Submission, pk=submission_id,
+        enrollment__user=request.user,
+        enrollment__course=course
+    )
+    questions = Question.objects.filter(lesson__course=course)
+    selected_ids = set(submission.choices.values_list('id', flat=True))
+    total = sum(q.grade for q in questions)
+    score = 0
+    for question in questions:
+        ids = set(question.choice_set.values_list('id', flat=True))
+        if question.is_get_score(selected_ids & ids):
+            score += question.grade
+    grade = round(score * 100 / total, 2) if total else 0
+    return render(request, 'onlinecourse/exam_result_bootstrap.html', {
+        'course': course,
+        'grade': grade,
+        'selected_ids': selected_ids,
+        'questions': questions
+    })
